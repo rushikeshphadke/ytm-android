@@ -1,0 +1,64 @@
+# Builds the Android app on GitHub's computers, so nothing has to be installed on yours.
+# Starts by itself when the files are uploaded; the finished app (app-debug.apk) appears
+# under "Releases" on the repository's page.
+name: Build Android app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack the project
+        run: unzip -q ytm-android.zip
+
+      - name: Android tools (the exact versions this project wants)
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          # Called by its full path: it is not always on the PATH.
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Rust and cargo-ndk
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          rustup update stable
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+          rustc --version
+          cargo ndk --version
+
+      - name: Build the app
+        working-directory: ytm-android/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Keep the app file
+        uses: actions/upload-artifact@v4
+        with:
+          name: ytm-android-apk
+          path: ytm-android/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Put it on the Releases page (easy to download from a phone)
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: latest
+          name: Latest build
+          prerelease: true
+          files: ytm-android/android/app/build/outputs/apk/debug/app-debug.apk
